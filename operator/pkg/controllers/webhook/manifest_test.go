@@ -42,7 +42,8 @@ func renderMutatingWebhookConfiguration(t *testing.T) *admissionregistrationv1.M
 }
 
 func findMutatingWebhook(webhooks []admissionregistrationv1.MutatingWebhook,
-	name string) *admissionregistrationv1.MutatingWebhook {
+	name string,
+) *admissionregistrationv1.MutatingWebhook {
 	for i := range webhooks {
 		if webhooks[i].Name == name {
 			return &webhooks[i]

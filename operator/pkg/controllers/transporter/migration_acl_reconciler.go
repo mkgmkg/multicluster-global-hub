@@ -62,7 +62,7 @@ func (r *MigrationACLReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	namespace := mgh.GetNamespace()
 	if req.Namespace != namespace {
 		migrationACLLog.Warnw("ignoring ManagedClusterMigration outside the global hub namespace",
-			"migration", req.NamespacedName.String(), "globalHubNamespace", namespace)
+			"migration", req.String(), "globalHubNamespace", namespace)
 		return ctrl.Result{}, nil
 	}
 

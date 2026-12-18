@@ -132,7 +132,7 @@ type WebhookVariables struct {
 func (r *WebhookReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).Named("webhook-controller").
 		For(&v1alpha4.MulticlusterGlobalHub{},
-			builder.WithPredicates(mghPred)).
+			builder.WithPredicates(config.OperatorNamespacePred, mghPred)).
 		Watches(&addonv1alpha1.AddOnDeploymentConfig{},
 			&handler.EnqueueRequestForObject{}, builder.WithPredicates(config.GeneralPredicate)).
 		Watches(&clusterv1beta2.ManagedClusterSetBinding{},

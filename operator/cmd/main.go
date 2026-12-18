@@ -27,6 +27,8 @@ import (
 	"github.com/spf13/pflag"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -37,6 +39,9 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
+	migrationv1alpha1 "github.com/stolostron/multicluster-global-hub/operator/api/migration/v1alpha1"
+	globalhubv1alpha1 "github.com/stolostron/multicluster-global-hub/operator/api/operator/v1alpha1"
+	globalhubv1alpha4 "github.com/stolostron/multicluster-global-hub/operator/api/operator/v1alpha4"
 	"github.com/stolostron/multicluster-global-hub/operator/pkg/config"
 	"github.com/stolostron/multicluster-global-hub/operator/pkg/controllers"
 	globalhubwebhook "github.com/stolostron/multicluster-global-hub/operator/pkg/webhook"
@@ -87,6 +92,10 @@ func doMain(ctx context.Context, cfg *rest.Config) error {
 	}
 	operatorConfig.OLMVersion = olmVersion
 	setupLog.Infof("detected OLM version: %q", operatorConfig.OLMVersion)
+
+	// one-shot warning for Global Hub resources placed outside the operator namespace:
+	// the operator cache is scoped to its own namespace, so they are silently ignored
+	warnMisplacedResources(ctx, mgr.GetAPIReader(), operatorConfig.PodNamespace)
 
 	imageClient, err := imagev1client.NewForConfig(cfg)
 	if err != nil {
@@ -141,6 +150,61 @@ func parseFlags() *config.OperatorConfig {
 	pflag.Parse()
 
 	return config
+}
+
+// warnMisplacedResources logs a one-shot warning for MulticlusterGlobalHub,
+// MulticlusterGlobalHubAgent and ManagedClusterMigration objects that live outside the
+// operator namespace. The operator cache is scoped to its own namespace (CVE-2026-133354),
+// so such objects are silently ignored; surface them at startup instead. A list error is
+// logged and never aborts startup.
+func warnMisplacedResources(ctx context.Context, r client.Reader, expectedNamespace string) {
+	lists := []struct {
+		kind string
+		list client.ObjectList
+	}{
+		{kind: "MulticlusterGlobalHub", list: &globalhubv1alpha4.MulticlusterGlobalHubList{}},
+		{kind: "MulticlusterGlobalHubAgent", list: &globalhubv1alpha1.MulticlusterGlobalHubAgentList{}},
+		{kind: "ManagedClusterMigration", list: &migrationv1alpha1.ManagedClusterMigrationList{}},
+	}
+	for _, l := range lists {
+		warnMisplacedKind(ctx, r, l.kind, l.list, expectedNamespace)
+	}
+}
+
+// warnMisplacedKind lists one kind with its own bounded context, so a stuck list cannot
+// hold up the startup sequence, and logs every object found outside the operator
+// namespace. Failures are logged and skipped; startup always continues.
+func warnMisplacedKind(ctx context.Context, r client.Reader, kind string,
+	list client.ObjectList, expectedNamespace string,
+) {
+	listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	if err := r.List(listCtx, list); err != nil {
+		setupLog.Infow("failed to list global hub resources", "kind", kind, "error", err)
+		return
+	}
+	items, err := meta.ExtractList(list)
+	if err != nil {
+		setupLog.Infow("failed to extract the items of the global hub resources",
+			"kind", kind, "error", err)
+		return
+	}
+	for _, item := range items {
+		object, ok := item.(metav1.Object)
+		if !ok {
+			continue
+		}
+		if object.GetNamespace() != expectedNamespace {
+			setupLog.Infow(
+				"misplaced global hub resource, it is ignored by the operator",
+				"kind", kind,
+				"namespace", object.GetNamespace(),
+				"name", object.GetName(),
+				"expectedNamespace", expectedNamespace,
+			)
+		}
+	}
 }
 
 func detectOLMVersion(ctx context.Context, r client.Reader) (string, error) {
